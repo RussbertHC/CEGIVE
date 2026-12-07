@@ -1,655 +1,706 @@
 import java.awt.*;
+import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 
 public class Main extends JFrame {
 
-    private final RepositorioDatos repo = new RepositorioDatos();
-    private final List<ItemRecibo> reciboActual = new ArrayList<>();
+    private static final Color AZUL_HEADER = new Color(28, 56, 86);
+    private static final Color VERDE_BTN = new Color(34, 150, 72);
+    private static final Color AZUL_BTN = new Color(22, 102, 186);
 
-    // Pestaña Inventario
-    private DefaultTableModel modeloInventario;
-    private JTextField txtNuevoNombre;
-    private JTextField txtNuevaDesc;
-    private JTextField txtNuevoPrecio;
-    private JTextField txtNuevoStock;
-    private JCheckBox chkNuevaDisp;
+    private final RepositorioLocal repo = new RepositorioLocal();
+    private final List<ItemCarrito> carrito = new ArrayList<>();
 
-    private JComboBox<ProductoItem> cbAumentarProd;
-    private JTextField txtCantidadAumentar;
+    // Pestaña 1: Catálogo e Inventario
+    private DefaultTableModel modeloCatalogo;
+    private JTable tablaCatalogo;
 
-    // Pestaña Recibo
-    private JComboBox<ProductoItem> cbReciboProd;
-    private JLabel lblReciboPrecioUnit;
-    private JLabel lblReciboStock;
-    private JTextField txtReciboCant;
-    private DefaultTableModel modeloRecibo;
-    private JTable tablaRecibo;
-    private JLabel lblTotalRecibo;
-    private JTextArea txtHistorialRecibos;
+    // Pestaña 2: Nueva Venta
+    private JComboBox<ProductoDato> cbVentaProducto;
+    private JTextField txtVentaCantidad;
+    private DefaultTableModel modeloCarrito;
+    private JTable tablaCarrito;
+    private JLabel lblTotalVenta;
+
+    // Pestaña 3: Historial de Ventas
+    private DefaultTableModel modeloHistorial;
+    private JTextArea txtDetalleRecibo;
 
     public Main() {
-        setTitle("Sistema de Inventario y Recibos - MySQL");
-        setSize(940, 600);
+        setTitle("CEGIVE - Control de Catálogo y Ventas");
+        setSize(980, 620);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
         initUI();
-        refrescarTodo();
-        cargarHistorialRecibos();
+        refrescarCatalogo();
+        refrescarCarrito();
+        refrescarHistorial();
     }
 
     private void initUI() {
+        setLayout(new BorderLayout());
+
+        // Encabezado estilo CEGIVE
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBackground(AZUL_HEADER);
+        header.setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 16));
+
+        JLabel lblTitulo = new JLabel("CEGIVE");
+        lblTitulo.setForeground(Color.WHITE);
+        lblTitulo.setFont(new Font("SansSerif", Font.BOLD, 20));
+
+        JLabel lblSubtitulo = new JLabel("Control de Catálogo y Ventas");
+        lblSubtitulo.setForeground(new Color(210, 224, 240));
+        lblSubtitulo.setFont(new Font("SansSerif", Font.PLAIN, 13));
+
+        header.add(lblTitulo, BorderLayout.WEST);
+        header.add(lblSubtitulo, BorderLayout.EAST);
+        add(header, BorderLayout.NORTH);
+
+        // 3 pestañas (sin Proyección de Ingresos)
         JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Inventario", crearPanelInventario());
-        tabs.addTab("Recibo / Venta", crearPanelRecibo());
-        add(tabs);
+        tabs.setFont(new Font("SansSerif", Font.BOLD, 12));
+        tabs.addTab("1. Catálogo e Inventario", crearPanelCatalogo());
+        tabs.addTab("2. Nueva Venta", crearPanelNuevaVenta());
+        tabs.addTab("3. Historial de Ventas", crearPanelHistorial());
+
+        add(tabs, BorderLayout.CENTER);
     }
 
-    //  PESTAÑA 1: INVENTARIO
-    private JPanel crearPanelInventario() {
-        JPanel panel = new JPanel(new BorderLayout(10, 10));
+    // ==================== 1. CATÁLOGO E INVENTARIO ====================
+    private JPanel crearPanelCatalogo() {
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JPanel topPanel = new JPanel(new GridLayout(1, 2, 10, 10));
+        JPanel barraAcciones = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
 
-        // Bloque A: Agregar producto nuevo
-        JPanel panelNuevo = new JPanel(new GridLayout(6, 2, 6, 6));
-        panelNuevo.setBorder(BorderFactory.createTitledBorder("Agregar producto nuevo"));
+        JButton btnRegistrar = new JButton("+ Registrar Nuevo Producto");
+        btnRegistrar.setBackground(VERDE_BTN);
+        btnRegistrar.setForeground(Color.WHITE);
+        btnRegistrar.setFocusPainted(false);
 
-        txtNuevoNombre = new JTextField();
-        txtNuevaDesc = new JTextField();
-        txtNuevoPrecio = new JTextField("0.00");
-        txtNuevoStock = new JTextField("10");
-        chkNuevaDisp = new JCheckBox("Disponible", true);
-        JButton btnCrearProd = new JButton("Guardar producto");
+        JButton btnReabastecer = new JButton("+ Reabastecer Stock");
+        btnReabastecer.setBackground(AZUL_BTN);
+        btnReabastecer.setForeground(Color.WHITE);
+        btnReabastecer.setFocusPainted(false);
 
-        panelNuevo.add(new JLabel("Nombre:"));
-        panelNuevo.add(txtNuevoNombre);
-        panelNuevo.add(new JLabel("Descripción:"));
-        panelNuevo.add(txtNuevaDesc);
-        panelNuevo.add(new JLabel("Precio unitario:"));
-        panelNuevo.add(txtNuevoPrecio);
-        panelNuevo.add(new JLabel("Stock inicial:"));
-        panelNuevo.add(txtNuevoStock);
-        panelNuevo.add(new JLabel("Estado:"));
-        panelNuevo.add(chkNuevaDisp);
-        panelNuevo.add(new JLabel(""));
-        panelNuevo.add(btnCrearProd);
+        JButton btnActualizar = new JButton("Actualizar Lista");
+        btnActualizar.setBackground(Color.WHITE);
+        btnActualizar.setFocusPainted(false);
 
-        // Bloque B: Aumentar inventario
-        JPanel panelAumentar = new JPanel(new GridLayout(3, 2, 6, 6));
-        panelAumentar.setBorder(BorderFactory.createTitledBorder("Aumentar inventario"));
+        barraAcciones.add(btnRegistrar);
+        barraAcciones.add(btnReabastecer);
+        barraAcciones.add(btnActualizar);
+        panel.add(barraAcciones, BorderLayout.NORTH);
 
-        cbAumentarProd = new JComboBox<>();
-        txtCantidadAumentar = new JTextField("5");
-        JButton btnAumentar = new JButton("Aumentar stock");
-
-        panelAumentar.add(new JLabel("Producto:"));
-        panelAumentar.add(cbAumentarProd);
-        panelAumentar.add(new JLabel("Cantidad a sumar:"));
-        panelAumentar.add(txtCantidadAumentar);
-        panelAumentar.add(new JLabel(""));
-        panelAumentar.add(btnAumentar);
-
-        topPanel.add(panelNuevo);
-        topPanel.add(panelAumentar);
-        panel.add(topPanel, BorderLayout.NORTH);
-
-        // Tabla de inventario
-        String[] colsInv = {
-                "ID", "Nombre del producto", "Descripción",
-                "Precio unitario", "Stock", "Disponible"
-        };
-        modeloInventario = new DefaultTableModel(colsInv, 0) {
+        String[] columnas = {"ID", "Producto", "Precio Unitario", "Stock Disponible"};
+        modeloCatalogo = new DefaultTableModel(columnas, 0) {
             @Override
-            public boolean isCellEditable(int r, int c) { return false; }
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
         };
-        JTable tablaInv = new JTable(modeloInventario);
-        panel.add(new JScrollPane(tablaInv), BorderLayout.CENTER);
+        tablaCatalogo = new JTable(modeloCatalogo);
+        tablaCatalogo.setRowHeight(24);
+        panel.add(new JScrollPane(tablaCatalogo), BorderLayout.CENTER);
 
-        // Inferior
-        JPanel bottomInv = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton btnToggleDisp = new JButton("Alternar disponibilidad (seleccionado)");
-        JButton btnEliminarProd = new JButton("Quitar producto (seleccionado)");
-        bottomInv.add(btnToggleDisp);
-        bottomInv.add(btnEliminarProd);
-        panel.add(bottomInv, BorderLayout.SOUTH);
-
-        btnCrearProd.addActionListener(e -> crearProducto());
-        btnAumentar.addActionListener(e -> aumentarInventario());
-        btnToggleDisp.addActionListener(e -> alternarDisponibilidad(tablaInv));
-        btnEliminarProd.addActionListener(e -> eliminarProducto(tablaInv));
+        btnRegistrar.addActionListener(e -> dialogoRegistrarProducto());
+        btnReabastecer.addActionListener(e -> dialogoReabastecerStock());
+        btnActualizar.addActionListener(e -> refrescarCatalogo());
 
         return panel;
     }
 
-    // ==================== PESTAÑA 2: RECIBO ====================
-    private JPanel crearPanelRecibo() {
-        JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+    private void dialogoRegistrarProducto() {
+        JTextField txtNombre = new JTextField();
+        JTextField txtPrecio = new JTextField("0.00");
+        JTextField txtStock = new JTextField("1");
 
-        JPanel topRecibo = new JPanel(new GridLayout(2, 4, 8, 8));
-        topRecibo.setBorder(BorderFactory.createTitledBorder("Agregar al recibo (usa productos del inventario)"));
+        JPanel form = new JPanel(new GridLayout(3, 2, 8, 8));
+        form.add(new JLabel("Nombre del producto:"));
+        form.add(txtNombre);
+        form.add(new JLabel("Precio unitario (S/):"));
+        form.add(txtPrecio);
+        form.add(new JLabel("Stock inicial:"));
+        form.add(txtStock);
 
-        cbReciboProd = new JComboBox<>();
-        lblReciboPrecioUnit = new JLabel("$0.00");
-        lblReciboStock = new JLabel("0");
-        txtReciboCant = new JTextField("1");
-        JButton btnAddRecibo = new JButton("Añadir al recibo");
-        JButton btnQuitarItemRecibo = new JButton("Quitar fila del recibo");
-
-        topRecibo.add(new JLabel("Producto:"));
-        topRecibo.add(cbReciboProd);
-        topRecibo.add(new JLabel("Precio unitario:"));
-        topRecibo.add(lblReciboPrecioUnit);
-
-        topRecibo.add(new JLabel("Stock actual / Cantidad:"));
-        JPanel cantPanel = new JPanel(new GridLayout(1, 2, 4, 0));
-        cantPanel.add(lblReciboStock);
-        cantPanel.add(txtReciboCant);
-        topRecibo.add(cantPanel);
-        topRecibo.add(btnAddRecibo);
-        topRecibo.add(btnQuitarItemRecibo);
-
-        panel.add(topRecibo, BorderLayout.NORTH);
-
-        String[] colsRecibo = {
-                "ID Prod.", "Nombre del producto", "Descripción",
-                "Disponible", "Precio unitario", "Cantidad", "Subtotal"
-        };
-        modeloRecibo = new DefaultTableModel(colsRecibo, 0) {
-            @Override
-            public boolean isCellEditable(int r, int c) { return false; }
-        };
-        tablaRecibo = new JTable(modeloRecibo);
-
-        txtHistorialRecibos = new JTextArea(7, 40);
-        txtHistorialRecibos.setEditable(false);
-        txtHistorialRecibos.setBorder(BorderFactory.createTitledBorder("Recibos guardados en MySQL"));
-
-        JSplitPane split = new JSplitPane(
-                JSplitPane.VERTICAL_SPLIT,
-                new JScrollPane(tablaRecibo),
-                new JScrollPane(txtHistorialRecibos)
+        int res = JOptionPane.showConfirmDialog(
+                this, form, "Registrar Nuevo Producto",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE
         );
-        split.setResizeWeight(0.65);
-        panel.add(split, BorderLayout.CENTER);
+        if (res != JOptionPane.OK_OPTION) return;
 
-        JPanel bottomRecibo = new JPanel(new FlowLayout(FlowLayout.RIGHT, 15, 6));
-        lblTotalRecibo = new JLabel("Total Recibo: $0.00");
-        lblTotalRecibo.setFont(lblTotalRecibo.getFont().deriveFont(Font.BOLD, 15f));
+        String nombre = txtNombre.getText().trim();
+        if (nombre.isEmpty()) {
+            aviso("El nombre del producto es obligatorio.");
+            return;
+        }
 
-        JButton btnCancelarRecibo = new JButton("Vaciar recibo");
-        JButton btnConcretarRecibo = new JButton("Concretar recibo y descontar stock");
+        try {
+            BigDecimal precio = new BigDecimal(txtPrecio.getText().trim()).setScale(2, RoundingMode.HALF_UP);
+            int stock = Integer.parseInt(txtStock.getText().trim());
+            if (precio.compareTo(BigDecimal.ZERO) < 0 || stock < 0) {
+                aviso("El precio y el stock no pueden ser negativos.");
+                return;
+            }
 
-        bottomRecibo.add(lblTotalRecibo);
-        bottomRecibo.add(btnCancelarRecibo);
-        bottomRecibo.add(btnConcretarRecibo);
-        panel.add(bottomRecibo, BorderLayout.SOUTH);
+            ProductoDato creado = repo.crearProducto(nombre, precio, stock);
+            refrescarCatalogo();
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Producto registrado con ID #" + creado.id,
+                    "Mensaje",
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+        } catch (NumberFormatException ex) {
+            aviso("Ingresa un precio válido y un stock entero válido.");
+        }
+    }
 
-        cbReciboProd.addActionListener(e -> actualizarPreviewRecibo());
-        btnAddRecibo.addActionListener(e -> agregarAlRecibo());
-        btnQuitarItemRecibo.addActionListener(e -> quitarDelRecibo());
-        btnCancelarRecibo.addActionListener(e -> {
-            reciboActual.clear();
-            refrescarTablaRecibo();
+    private void dialogoReabastecerStock() {
+        JTextField txtId = new JTextField();
+        int filaSel = tablaCatalogo.getSelectedRow();
+        if (filaSel >= 0) {
+            txtId.setText(String.valueOf(modeloCatalogo.getValueAt(filaSel, 0)));
+        }
+        JTextField txtCantidad = new JTextField("1");
+
+        JPanel form = new JPanel(new GridLayout(2, 2, 8, 8));
+        form.add(new JLabel("ID del producto:"));
+        form.add(txtId);
+        form.add(new JLabel("Cantidad de unidades que ingresan:"));
+        form.add(txtCantidad);
+
+        int res = JOptionPane.showConfirmDialog(
+                this, form, "Reabastecer Stock",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE
+        );
+        if (res != JOptionPane.OK_OPTION) return;
+
+        try {
+            int id = Integer.parseInt(txtId.getText().trim());
+            int suma = Integer.parseInt(txtCantidad.getText().trim());
+            if (suma <= 0) {
+                aviso("La cantidad que ingresa debe ser mayor que 0.");
+                return;
+            }
+
+            ProductoDato prod = repo.buscarPorId(id);
+            if (prod == null) {
+                aviso("No existe un producto con el ID #" + id + ".");
+                return;
+            }
+
+            prod.stock += suma;
+            prod.disponible = prod.stock > 0;
+            repo.guardarProductos();
+            refrescarCatalogo();
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Stock actualizado para \"" + prod.nombre + "\". Stock actual: " + prod.stock,
+                    "Mensaje",
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+        } catch (NumberFormatException ex) {
+            aviso("Ingresa un ID y una cantidad entera válidos.");
+        }
+    }
+
+    // ==================== 2. NUEVA VENTA ====================
+    private JPanel crearPanelNuevaVenta() {
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JPanel barraVenta = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        cbVentaProducto = new JComboBox<>();
+        cbVentaProducto.setPreferredSize(new Dimension(430, 28));
+
+        txtVentaCantidad = new JTextField("1", 6);
+
+        JButton btnAgregarCarrito = new JButton("Agregar al Carrito");
+        btnAgregarCarrito.setBackground(AZUL_BTN);
+        btnAgregarCarrito.setForeground(Color.WHITE);
+        btnAgregarCarrito.setFocusPainted(false);
+
+        JButton btnQuitarFila = new JButton("Quitar Seleccionado");
+
+        barraVenta.add(new JLabel("Producto:"));
+        barraVenta.add(cbVentaProducto);
+        barraVenta.add(new JLabel("Cantidad:"));
+        barraVenta.add(txtVentaCantidad);
+        barraVenta.add(btnAgregarCarrito);
+        barraVenta.add(btnQuitarFila);
+        panel.add(barraVenta, BorderLayout.NORTH);
+
+        String[] colsCarrito = {"ID Prod.", "Producto", "Cantidad", "Precio Unit.", "Subtotal"};
+        modeloCarrito = new DefaultTableModel(colsCarrito, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        tablaCarrito = new JTable(modeloCarrito);
+        tablaCarrito.setRowHeight(24);
+        panel.add(new JScrollPane(tablaCarrito), BorderLayout.CENTER);
+
+        JPanel pieVenta = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 6));
+        lblTotalVenta = new JLabel("Total: S/ 0.00");
+        lblTotalVenta.setFont(new Font("SansSerif", Font.BOLD, 15));
+
+        JButton btnLimpiar = new JButton("Vaciar Carrito");
+        JButton btnConcretarVenta = new JButton("Concretar Recibo / Venta");
+        btnConcretarVenta.setBackground(VERDE_BTN);
+        btnConcretarVenta.setForeground(Color.WHITE);
+        btnConcretarVenta.setFocusPainted(false);
+
+        pieVenta.add(lblTotalVenta);
+        pieVenta.add(btnLimpiar);
+        pieVenta.add(btnConcretarVenta);
+        panel.add(pieVenta, BorderLayout.SOUTH);
+
+        btnAgregarCarrito.addActionListener(e -> agregarAlCarrito());
+        btnQuitarFila.addActionListener(e -> quitarDelCarrito());
+        btnLimpiar.addActionListener(e -> {
+            carrito.clear();
+            refrescarCarrito();
         });
-        btnConcretarRecibo.addActionListener(e -> concretarRecibo());
+        btnConcretarVenta.addActionListener(e -> concretarVenta());
 
         return panel;
     }
 
-    // interfaz
-    private void crearProducto() {
-        String nombre = txtNuevoNombre.getText().trim();
-        String desc = txtNuevaDesc.getText().trim();
-        if (nombre.isEmpty()) {
-            msgError("El nombre del producto es obligatorio.");
-            return;
-        }
-        try {
-            BigDecimal precio = new BigDecimal(txtNuevoPrecio.getText().trim());
-            int stock = Integer.parseInt(txtNuevoStock.getText().trim());
-            if (precio.compareTo(BigDecimal.ZERO) < 0 || stock < 0) {
-                msgError("Precio y stock no pueden ser negativos.");
-                return;
-            }
-            boolean disp = chkNuevaDisp.isSelected() && stock > 0;
-            repo.agregarProducto(nombre, desc, precio, stock, disp);
-            txtNuevoNombre.setText("");
-            txtNuevaDesc.setText("");
-            txtNuevoPrecio.setText("0.00");
-            txtNuevoStock.setText("10");
-            refrescarTodo();
-        } catch (NumberFormatException ex) {
-            msgError("Revisa que precio y stock sean números válidos.");
-        } catch (SQLException ex) {
-            msgError("Error al guardar producto en MySQL: " + ex.getMessage());
-        }
-    }
-
-    private void aumentarInventario() {
-        ProductoItem item = (ProductoItem) cbAumentarProd.getSelectedItem();
-        if (item == null) return;
-        try {
-            int suma = Integer.parseInt(txtCantidadAumentar.getText().trim());
-            if (suma <= 0) {
-                msgError("La cantidad a sumar debe ser mayor que 0.");
-                return;
-            }
-            producto p = item.datos;
-            p.setInventario(p.getInventario() + suma);
-            if (p.getInventario() > 0) {
-                p.setDisponibilidad(true);
-            }
-            repo.actualizarProducto(p);
-            refrescarTodo();
-        } catch (NumberFormatException ex) {
-            msgError("Ingresa una cantidad entera válida.");
-        } catch (SQLException ex) {
-            msgError("Error al actualizar stock en MySQL: " + ex.getMessage());
-        }
-    }
-
-    private void alternarDisponibilidad(JTable tabla) {
-        int fila = tabla.getSelectedRow();
-        if (fila < 0) {
-            msgError("Selecciona un producto en la tabla.");
-            return;
-        }
-        int id = (int) modeloInventario.getValueAt(fila, 0);
-        ProductoItem item = repo.buscarPorId(id);
-        if (item != null) {
-            producto p = item.datos;
-            if (!p.isDisponibilidad() && p.getInventario() <= 0) {
-                msgError("No puedes marcar como disponible un producto con stock 0.");
-                return;
-            }
-            try {
-                p.setDisponibilidad(!p.isDisponibilidad());
-                repo.actualizarProducto(p);
-                refrescarTodo();
-            } catch (SQLException ex) {
-                msgError("Error al cambiar disponibilidad en MySQL: " + ex.getMessage());
-            }
-        }
-    }
-
-    private void eliminarProducto(JTable tabla) {
-        int fila = tabla.getSelectedRow();
-        if (fila < 0) {
-            msgError("Selecciona un producto para quitar.");
-            return;
-        }
-        int id = (int) modeloInventario.getValueAt(fila, 0);
-        boolean enRecibo = reciboActual.stream().anyMatch(i -> i.item.datos.getId() == id);
-        if (enRecibo) {
-            msgError("Ese producto está en el recibo actual. Quítalo primero del recibo.");
-            return;
-        }
-        try {
-            repo.eliminarProducto(id);
-            refrescarTodo();
-        } catch (SQLException ex) {
-            msgError("No se pudo eliminar en MySQL (puede estar en un recibo ya guardado): " + ex.getMessage());
-        }
-    }
-
-    private void actualizarPreviewRecibo() {
-        ProductoItem item = (ProductoItem) cbReciboProd.getSelectedItem();
-        if (item == null) {
-            lblReciboPrecioUnit.setText("$0.00");
-            lblReciboStock.setText("0");
-            return;
-        }
-        producto p = item.datos;
-        lblReciboPrecioUnit.setText("$" + p.getPrecio().setScale(2, RoundingMode.HALF_UP));
-        lblReciboStock.setText(p.getInventario() + (p.isDisponibilidad() ? " disp." : " (No disp.)"));
-    }
-
-    private void agregarAlRecibo() {
-        ProductoItem item = (ProductoItem) cbReciboProd.getSelectedItem();
-        if (item == null) return;
-        producto p = item.datos;
-
-        if (!p.isDisponibilidad() || p.getInventario() <= 0) {
-            msgError("El producto no está disponible o no tiene stock.");
+    private void agregarAlCarrito() {
+        ProductoDato prod = (ProductoDato) cbVentaProducto.getSelectedItem();
+        if (prod == null) {
+            aviso("No hay productos en el catálogo.");
             return;
         }
 
         int cant;
         try {
-            cant = Integer.parseInt(txtReciboCant.getText().trim());
+            cant = Integer.parseInt(txtVentaCantidad.getText().trim());
         } catch (NumberFormatException ex) {
-            msgError("Ingresa una cantidad entera válida.");
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Cantidad inválida o supera el stock disponible (" + prod.stock + " und.).",
+                    "Stock insuficiente",
+                    JOptionPane.WARNING_MESSAGE
+            );
             return;
         }
 
-        if (cant <= 0) {
-            msgError("La cantidad debe ser mayor que 0.");
+        if (cant <= 0 || prod.stock <= 0) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Cantidad inválida o supera el stock disponible (" + prod.stock + " und.).",
+                    "Stock insuficiente",
+                    JOptionPane.WARNING_MESSAGE
+            );
             return;
         }
 
-        int yaEnRecibo = reciboActual.stream()
-                .filter(i -> i.item.datos.getId() == p.getId())
-                .mapToInt(i -> i.cantidad)
-                .sum();
-
-        if (yaEnRecibo + cant > p.getInventario()) {
-            msgError("Supera el inventario disponible (" + p.getInventario() + " en stock, " + yaEnRecibo + " ya en el recibo).");
-            return;
-        }
-
-        for (ItemRecibo ir : reciboActual) {
-            if (ir.item.datos.getId() == p.getId()) {
-                ir.cantidad += cant;
-                refrescarTablaRecibo();
-                return;
+        int yaEnCarrito = 0;
+        for (ItemCarrito ic : carrito) {
+            if (ic.producto.id == prod.id) {
+                yaEnCarrito += ic.cantidad;
             }
         }
 
-        reciboActual.add(new ItemRecibo(item, cant, p.getPrecio()));
-        refrescarTablaRecibo();
+        if (yaEnCarrito + cant > prod.stock) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Cantidad inválida o supera el stock disponible (" + prod.stock + " und.).",
+                    "Stock insuficiente",
+                    JOptionPane.WARNING_MESSAGE
+            );
+            return;
+        }
+
+        carrito.add(new ItemCarrito(prod, cant, prod.precioUnitario));
+        refrescarCarrito();
     }
 
-    private void quitarDelRecibo() {
-        int fila = tablaRecibo.getSelectedRow();
+    private void quitarDelCarrito() {
+        int fila = tablaCarrito.getSelectedRow();
         if (fila < 0) {
-            msgError("Selecciona una fila del recibo para quitar.");
+            aviso("Selecciona una fila del carrito para quitar.");
             return;
         }
-        reciboActual.remove(fila);
-        refrescarTablaRecibo();
+        carrito.remove(fila);
+        refrescarCarrito();
     }
 
-    private void concretarRecibo() {
-        if (reciboActual.isEmpty()) {
-            msgError("El recibo está vacío.");
+    private void concretarVenta() {
+        if (carrito.isEmpty()) {
+            aviso("Agrega al menos un producto al carrito antes de concretar la venta.");
             return;
         }
 
-        for (ItemRecibo ir : reciboActual) {
-            producto p = ir.item.datos;
-            if (!p.isDisponibilidad() || ir.cantidad > p.getInventario()) {
-                msgError("Stock insuficiente o producto no disponible para: " + p.getNombre());
+        // Verificar stock actual antes de descontar
+        for (ItemCarrito ic : carrito) {
+            ProductoDato actual = repo.buscarPorId(ic.producto.id);
+            if (actual == null || actual.stock < ic.cantidad) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Cantidad inválida o supera el stock disponible (" + (actual == null ? 0 : actual.stock) + " und.).",
+                        "Stock insuficiente",
+                        JOptionPane.WARNING_MESSAGE
+                );
+                refrescarCatalogo();
                 return;
             }
         }
 
-        try {
-            int reciboId = repo.concretarReciboEnMySQL(reciboActual);
-            reciboActual.clear();
-            refrescarTodo();
-            cargarHistorialRecibos();
-            JOptionPane.showMessageDialog(this, "Recibo #" + reciboId + " guardado en MySQL y stock descontado.");
-        } catch (SQLException ex) {
-            msgError("Error al concretar recibo en MySQL (se revirtieron cambios): " + ex.getMessage());
+        BigDecimal totalCobrado = BigDecimal.ZERO;
+        List<String> lineasDetalle = new ArrayList<>();
+
+        for (ItemCarrito ic : carrito) {
+            ProductoDato actual = repo.buscarPorId(ic.producto.id);
+            actual.stock -= ic.cantidad;
+            actual.disponible = actual.stock > 0;
+
+            BigDecimal subtotal = ic.precioUnitario.multiply(BigDecimal.valueOf(ic.cantidad)).setScale(2, RoundingMode.HALF_UP);
+            totalCobrado = totalCobrado.add(subtotal);
+
+            // Instancia de desc_venta si existe la clase en el proyecto
+            crearInstanciaDescVenta(actual.id, ic.cantidad, ic.precioUnitario);
+
+            lineasDetalle.add(
+                    "#" + actual.id + " - " + actual.nombre
+                            + " | Cant: " + ic.cantidad
+                            + " | P.Unit: " + formatoSoles(ic.precioUnitario)
+                            + " | Subtotal: " + formatoSoles(subtotal)
+            );
         }
+
+        totalCobrado = totalCobrado.setScale(2, RoundingMode.HALF_UP);
+        int numeroVenta = repo.registrarVenta(totalCobrado, lineasDetalle);
+        repo.guardarProductos();
+
+        carrito.clear();
+        refrescarCatalogo();
+        refrescarCarrito();
+        refrescarHistorial();
+
+        JOptionPane.showMessageDialog(
+                this,
+                "VENTA #" + numeroVenta + " REGISTRADA CON ÉXITO\nTotal cobrado: " + formatoSoles(totalCobrado),
+                "Mensaje",
+                JOptionPane.INFORMATION_MESSAGE
+        );
     }
 
-    private void refrescarTodo() {
-        modeloInventario.setRowCount(0);
-        ProductoItem selAum = (ProductoItem) cbAumentarProd.getSelectedItem();
-        ProductoItem selRec = (ProductoItem) cbReciboProd.getSelectedItem();
+    // ==================== 3. HISTORIAL DE VENTAS ====================
+    private JPanel crearPanelHistorial() {
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        cbAumentarProd.removeAllItems();
-        cbReciboProd.removeAllItems();
+        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JButton btnRefrescarHist = new JButton("Actualizar Historial");
+        top.add(btnRefrescarHist);
+        panel.add(top, BorderLayout.NORTH);
 
-        try {
-            for (ProductoItem item : repo.listarProductos()) {
-                producto p = item.datos;
-                modeloInventario.addRow(new Object[]{
-                        p.getId(),
-                        p.getNombre(),
-                        item.descripcion,
-                        "$" + p.getPrecio().setScale(2, RoundingMode.HALF_UP),
-                        p.getInventario(),
-                        p.isDisponibilidad() ? "Sí" : "No"
-                });
-                cbAumentarProd.addItem(item);
-                cbReciboProd.addItem(item);
+        String[] colsHist = {"Recibo #", "Fecha y Hora", "Ítems", "Total Cobrado"};
+        modeloHistorial = new DefaultTableModel(colsHist, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
             }
-        } catch (SQLException ex) {
-            msgError("Error al cargar productos desde MySQL: " + ex.getMessage());
-        }
+        };
+        JTable tablaHistorial = new JTable(modeloHistorial);
+        tablaHistorial.setRowHeight(24);
 
-        if (selAum != null) cbAumentarProd.setSelectedItem(selAum);
-        if (selRec != null) cbReciboProd.setSelectedItem(selRec);
+        txtDetalleRecibo = new JTextArea(8, 40);
+        txtDetalleRecibo.setEditable(false);
+        txtDetalleRecibo.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        txtDetalleRecibo.setBorder(BorderFactory.createTitledBorder("Detalle del recibo seleccionado"));
 
-        actualizarPreviewRecibo();
-        refrescarTablaRecibo();
+        JSplitPane split = new JSplitPane(
+                JSplitPane.VERTICAL_SPLIT,
+                new JScrollPane(tablaHistorial),
+                new JScrollPane(txtDetalleRecibo)
+        );
+        split.setResizeWeight(0.55);
+        panel.add(split, BorderLayout.CENTER);
+
+        tablaHistorial.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                int fila = tablaHistorial.getSelectedRow();
+                if (fila >= 0 && fila < repo.ventas.size()) {
+                    VentaRegistro vr = repo.ventas.get(fila);
+                    txtDetalleRecibo.setText(vr.formatearRecibo());
+                }
+            }
+        });
+
+        btnRefrescarHist.addActionListener(e -> refrescarHistorial());
+
+        return panel;
     }
 
-    private void refrescarTablaRecibo() {
-        modeloRecibo.setRowCount(0);
+    // ==================== REFRESCO DE VISTAS ====================
+    private void refrescarCatalogo() {
+        ProductoDato seleccionadoAntes = (ProductoDato) cbVentaProducto.getSelectedItem();
+
+        modeloCatalogo.setRowCount(0);
+        cbVentaProducto.removeAllItems();
+
+        for (ProductoDato p : repo.productos) {
+            modeloCatalogo.addRow(new Object[]{
+                    p.id,
+                    p.nombre,
+                    formatoSoles(p.precioUnitario),
+                    p.stock
+            });
+            cbVentaProducto.addItem(p);
+        }
+
+        if (seleccionadoAntes != null) {
+            for (int i = 0; i < cbVentaProducto.getItemCount(); i++) {
+                if (cbVentaProducto.getItemAt(i).id == seleccionadoAntes.id) {
+                    cbVentaProducto.setSelectedIndex(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void refrescarCarrito() {
+        modeloCarrito.setRowCount(0);
         BigDecimal total = BigDecimal.ZERO;
-        for (ItemRecibo ir : reciboActual) {
-            producto p = ir.item.datos;
-            BigDecimal sub = ir.precioUnitario.multiply(BigDecimal.valueOf(ir.cantidad));
+
+        for (ItemCarrito ic : carrito) {
+            BigDecimal sub = ic.precioUnitario.multiply(BigDecimal.valueOf(ic.cantidad)).setScale(2, RoundingMode.HALF_UP);
             total = total.add(sub);
-            modeloRecibo.addRow(new Object[]{
-                    p.getId(),
-                    p.getNombre(),
-                    ir.item.descripcion,
-                    p.isDisponibilidad() ? "Sí" : "No",
-                    "$" + ir.precioUnitario.setScale(2, RoundingMode.HALF_UP),
-                    ir.cantidad,
-                    "$" + sub.setScale(2, RoundingMode.HALF_UP)
+            modeloCarrito.addRow(new Object[]{
+                    ic.producto.id,
+                    ic.producto.nombre,
+                    ic.cantidad,
+                    formatoSoles(ic.precioUnitario),
+                    formatoSoles(sub)
             });
         }
-        lblTotalRecibo.setText("Total Recibo: $" + total.setScale(2, RoundingMode.HALF_UP));
+
+        lblTotalVenta.setText("Total: " + formatoSoles(total.setScale(2, RoundingMode.HALF_UP)));
     }
 
-    private void cargarHistorialRecibos() {
-        try {
-            txtHistorialRecibos.setText(repo.obtenerHistorialRecibos());
-        } catch (SQLException ex) {
-            txtHistorialRecibos.setText("No se pudo cargar historial: " + ex.getMessage());
+    private void refrescarHistorial() {
+        modeloHistorial.setRowCount(0);
+        for (VentaRegistro vr : repo.ventas) {
+            modeloHistorial.addRow(new Object[]{
+                    "#" + vr.numeroVenta,
+                    vr.fechaHora,
+                    vr.detalles.size(),
+                    formatoSoles(vr.total)
+            });
+        }
+        if (repo.ventas.isEmpty()) {
+            txtDetalleRecibo.setText("Aún no hay recibos concretados.");
+        } else if (txtDetalleRecibo.getText().isBlank() || txtDetalleRecibo.getText().startsWith("Aún no hay")) {
+            txtDetalleRecibo.setText(repo.ventas.get(0).formatearRecibo());
         }
     }
 
-    private void msgError(String m) {
-        JOptionPane.showMessageDialog(this, m, "Aviso", JOptionPane.WARNING_MESSAGE);
+    private String formatoSoles(BigDecimal monto) {
+        return "S/ " + monto.setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 
-    // SQL  modificaciones
-    static class ProductoItem {
-        final producto datos;
-        final String descripcion;
+    private void aviso(String mensaje) {
+        JOptionPane.showMessageDialog(this, mensaje, "Aviso", JOptionPane.WARNING_MESSAGE);
+    }
 
-        ProductoItem(producto datos, String descripcion) {
-            this.datos = datos;
-            this.descripcion = descripcion == null ? "" : descripcion;
+    // Puente opcional hacia tu clase desc_venta si está en el proyecto
+    private static void crearInstanciaDescVenta(int productoId, int cantidad, BigDecimal precioUnitario) {
+        try {
+            Class<?> cls = Class.forName("desc_venta");
+            Constructor<?> ctor = cls.getConstructor(int.class, int.class, BigDecimal.class);
+            Object instancia = ctor.newInstance(productoId, cantidad, precioUnitario);
+            Method mSub = cls.getMethod("getSubtotal");
+            mSub.invoke(instancia);
+        } catch (Exception ignored) {
+            // Si se compila solo Main.java, no interrumpe la ejecución
+        }
+    }
+
+    // ==================== MODELOS Y PERSISTENCIA LOCAL ====================
+    static class ProductoDato {
+        final int id;
+        String nombre;
+        BigDecimal precioUnitario;
+        int stock;
+        boolean disponible;
+
+        ProductoDato(int id, String nombre, BigDecimal precioUnitario, int stock, boolean disponible) {
+            this.id = id;
+            this.nombre = nombre;
+            this.precioUnitario = precioUnitario.setScale(2, RoundingMode.HALF_UP);
+            this.stock = stock;
+            this.disponible = disponible;
         }
 
         @Override
         public String toString() {
-            return datos.getId() + " - " + datos.getNombre();
+            return "#" + id + " - " + nombre + " (S/ " + precioUnitario.setScale(2, RoundingMode.HALF_UP) + " | Stock: " + stock + ")";
         }
     }
 
-    static class ItemRecibo {
-        final ProductoItem item;
-        int cantidad;
+    static class ItemCarrito {
+        final ProductoDato producto;
+        final int cantidad;
         final BigDecimal precioUnitario;
 
-        ItemRecibo(ProductoItem item, int cantidad, BigDecimal precioUnitario) {
-            this.item = item;
+        ItemCarrito(ProductoDato producto, int cantidad, BigDecimal precioUnitario) {
+            this.producto = producto;
             this.cantidad = cantidad;
-            this.precioUnitario = precioUnitario;
+            this.precioUnitario = precioUnitario.setScale(2, RoundingMode.HALF_UP);
         }
     }
 
-    static final class RepositorioDatos {
-        private final Map<Integer, ProductoItem> cacheProductos = new HashMap<>();
+    static class VentaRegistro {
+        final int numeroVenta;
+        final String fechaHora;
+        final BigDecimal total;
+        final List<String> detalles;
 
-        List<ProductoItem> listarProductos() throws SQLException {
-            List<ProductoItem> lista = new ArrayList<>();
-            cacheProductos.clear();
-
-            String sql = "SELECT id, nombre, descripcion, precio_unitario, stock, disponible FROM productos ORDER BY id";
-            try (Connection conn = ConexionMySQL.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql);
-                 ResultSet rs = ps.executeQuery()) {
-
-                while (rs.next()) {
-                    producto p = new producto(
-                            rs.getInt("id"),
-                            rs.getString("nombre"),
-                            rs.getBigDecimal("precio_unitario"),
-                            rs.getInt("stock"),
-                            rs.getBoolean("disponible")
-                    );
-                    ProductoItem item = new ProductoItem(p, rs.getString("descripcion"));
-                    lista.add(item);
-                    cacheProductos.put(p.getId(), item);
-                }
-            }
-            return lista;
+        VentaRegistro(int numeroVenta, String fechaHora, BigDecimal total, List<String> detalles) {
+            this.numeroVenta = numeroVenta;
+            this.fechaHora = fechaHora;
+            this.total = total.setScale(2, RoundingMode.HALF_UP);
+            this.detalles = detalles;
         }
 
-        ProductoItem buscarPorId(int id) {
-            return cacheProductos.get(id);
-        }
-
-        void agregarProducto(String nombre, String desc, BigDecimal precio, int stock, boolean disp) throws SQLException {
-            String sql = "INSERT INTO productos (nombre, descripcion, precio_unitario, stock, disponible) VALUES (?, ?, ?, ?, ?)";
-            try (Connection conn = ConexionMySQL.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, nombre);
-                ps.setString(2, desc);
-                ps.setBigDecimal(3, precio);
-                ps.setInt(4, stock);
-                ps.setBoolean(5, disp);
-                ps.executeUpdate();
-            }
-        }
-
-        void actualizarProducto(producto p) throws SQLException {
-            String sql = "UPDATE productos SET nombre = ?, precio_unitario = ?, stock = ?, disponible = ? WHERE id = ?";
-            try (Connection conn = ConexionMySQL.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, p.getNombre());
-                ps.setBigDecimal(2, p.getPrecio());
-                ps.setInt(3, p.getInventario());
-                ps.setBoolean(4, p.isDisponibilidad());
-                ps.setInt(5, p.getId());
-                ps.executeUpdate();
-            }
-        }
-
-        void eliminarProducto(int id) throws SQLException {
-            String sql = "DELETE FROM productos WHERE id = ?";
-            try (Connection conn = ConexionMySQL.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setInt(1, id);
-                ps.executeUpdate();
-            }
-        }
-
-        int concretarReciboEnMySQL(List<ItemRecibo> items) throws SQLException {
-            BigDecimal total = BigDecimal.ZERO;
-            for (ItemRecibo ir : items) {
-                total = total.add(ir.precioUnitario.multiply(BigDecimal.valueOf(ir.cantidad)));
-            }
-
-            String insertRecibo = "INSERT INTO recibos (total) VALUES (?)";
-            String insertDetalle = "INSERT INTO recibo_detalle (recibo_id, producto_id, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?)";
-            String updateStock = "UPDATE productos SET stock = stock - ?, disponible = CASE WHEN (stock - ?) <= 0 THEN FALSE ELSE disponible END WHERE id = ? AND stock >= ?";
-
-            try (Connection conn = ConexionMySQL.getConnection()) {
-                conn.setAutoCommit(false);
-                try {
-                    int reciboId;
-                    try (PreparedStatement psRec = conn.prepareStatement(insertRecibo, Statement.RETURN_GENERATED_KEYS)) {
-                        psRec.setBigDecimal(1, total);
-                        psRec.executeUpdate();
-                        try (ResultSet keys = psRec.getGeneratedKeys()) {
-                            if (!keys.next()) {
-                                throw new SQLException("No se pudo obtener el ID del recibo.");
-                            }
-                            reciboId = keys.getInt(1);
-                        }
-                    }
-
-                    try (PreparedStatement psDet = conn.prepareStatement(insertDetalle);
-                         PreparedStatement psStock = conn.prepareStatement(updateStock)) {
-
-                        for (ItemRecibo ir : items) {
-                            int prodId = ir.item.datos.getId();
-                            BigDecimal sub = ir.precioUnitario.multiply(BigDecimal.valueOf(ir.cantidad));
-
-                            psStock.setInt(1, ir.cantidad);
-                            psStock.setInt(2, ir.cantidad);
-                            psStock.setInt(3, prodId);
-                            psStock.setInt(4, ir.cantidad);
-                            int filas = psStock.executeUpdate();
-                            if (filas == 0) {
-                                throw new SQLException("Stock insuficiente al confirmar: " + ir.item.datos.getNombre());
-                            }
-
-                            psDet.setInt(1, reciboId);
-                            psDet.setInt(2, prodId);
-                            psDet.setInt(3, ir.cantidad);
-                            psDet.setBigDecimal(4, ir.precioUnitario);
-                            psDet.setBigDecimal(5, sub);
-                            psDet.executeUpdate();
-                        }
-                    }
-
-                    conn.commit();
-                    return reciboId;
-                } catch (SQLException ex) {
-                    conn.rollback();
-                    throw ex;
-                } finally {
-                    conn.setAutoCommit(true);
-                }
-            }
-        }
-
-        String obtenerHistorialRecibos() throws SQLException {
+        String formatearRecibo() {
             StringBuilder sb = new StringBuilder();
-            String sql = """
-                    SELECT r.id AS recibo_id, r.fecha_creacion, r.total,
-                           p.nombre, d.cantidad, d.precio_unitario, d.subtotal
-                    FROM recibos r
-                    JOIN recibo_detalle d ON d.recibo_id = r.id
-                    JOIN productos p ON p.id = d.producto_id
-                    ORDER BY r.id DESC, d.id ASC
-                    """;
-
-            try (Connection conn = ConexionMySQL.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql);
-                 ResultSet rs = ps.executeQuery()) {
-
-                int ultimoRecibo = -1;
-                while (rs.next()) {
-                    int rid = rs.getInt("recibo_id");
-                    if (rid != ultimoRecibo) {
-                        if (ultimoRecibo != -1) sb.append("\n");
-                        sb.append("=== RECIBO #").append(rid)
-                          .append(" | ").append(rs.getTimestamp("fecha_creacion"))
-                          .append(" | Total: $").append(rs.getBigDecimal("total").setScale(2, RoundingMode.HALF_UP))
-                          .append(" ===\n");
-                        ultimoRecibo = rid;
-                    }
-                    sb.append("• ").append(rs.getString("nombre"))
-                      .append(" x").append(rs.getInt("cantidad"))
-                      .append(" @ $").append(rs.getBigDecimal("precio_unitario").setScale(2, RoundingMode.HALF_UP))
-                      .append(" = $").append(rs.getBigDecimal("subtotal").setScale(2, RoundingMode.HALF_UP))
-                      .append("\n");
-                }
+            sb.append("RECIBO / VENTA #").append(numeroVenta).append("  |  ").append(fechaHora).append("\n");
+            sb.append("------------------------------------------------------------\n");
+            for (String d : detalles) {
+                sb.append("• ").append(d).append("\n");
             }
-            return sb.length() == 0 ? "Aún no hay recibos concretados en la base de datos." : sb.toString();
+            sb.append("------------------------------------------------------------\n");
+            sb.append("TOTAL COBRADO: S/ ").append(total.setScale(2, RoundingMode.HALF_UP)).append("\n");
+            return sb.toString();
+        }
+    }
+
+    static final class RepositorioLocal {
+        private final Path archivoProductos = Paths.get("cegive_productos.txt");
+        private final Path archivoVentas = Paths.get("cegive_ventas.txt");
+        private final List<ProductoDato> productos = new ArrayList<>();
+        private final List<VentaRegistro> ventas = new ArrayList<>();
+        private int nextId = 1;
+        private int nextVentaId = 1;
+
+        RepositorioLocal() {
+            cargarProductos();
+            cargarVentas();
+        }
+
+        private void cargarProductos() {
+            if (!Files.exists(archivoProductos)) {
+                crearProducto("Laptop HP", new BigDecimal("2500.00"), 5);
+                crearProducto("Mouse Inalámbrico", new BigDecimal("45.00"), 2);
+                crearProducto("iPhone 18 Pro Max de 1Tb", new BigDecimal("180.00"), 8);
+                return;
+            }
+
+            try {
+                int maxId = 0;
+                for (String linea : Files.readAllLines(archivoProductos, StandardCharsets.UTF_8)) {
+                    if (linea.isBlank()) continue;
+                    String[] p = linea.split("\\|", -1);
+                    if (p.length < 5) continue;
+                    int id = Integer.parseInt(p[0]);
+                    String nombre = p[1];
+                    BigDecimal precio = new BigDecimal(p[2]);
+                    int stock = Integer.parseInt(p[3]);
+                    boolean disp = Boolean.parseBoolean(p[4]);
+                    productos.add(new ProductoDato(id, nombre, precio, stock, disp));
+                    if (id > maxId) maxId = id;
+                }
+                nextId = maxId + 1;
+            } catch (IOException | NumberFormatException ignored) {
+            }
+        }
+
+        private void cargarVentas() {
+            if (!Files.exists(archivoVentas)) return;
+
+            try {
+                int maxVenta = 0;
+                for (String linea : Files.readAllLines(archivoVentas, StandardCharsets.UTF_8)) {
+                    if (linea.isBlank()) continue;
+                    String[] p = linea.split("\\|", -1);
+                    if (p.length < 4) continue;
+                    int num = Integer.parseInt(p[0]);
+                    String fecha = p[1];
+                    BigDecimal total = new BigDecimal(p[2]);
+                    List<String> items = new ArrayList<>();
+                    if (!p[3].isBlank()) {
+                        for (String item : p[3].split(";;")) {
+                            items.add(item);
+                        }
+                    }
+                    ventas.add(new VentaRegistro(num, fecha, total, items));
+                    if (num > maxVenta) maxVenta = num;
+                }
+                nextVentaId = maxVenta + 1;
+            } catch (IOException | NumberFormatException ignored) {
+            }
+        }
+
+        ProductoDato crearProducto(String nombre, BigDecimal precio, int stock) {
+            ProductoDato prod = new ProductoDato(nextId++, nombre.replace("|", "/"), precio, stock, stock > 0);
+            productos.add(prod);
+            guardarProductos();
+            return prod;
+        }
+
+        ProductoDato buscarPorId(int id) {
+            for (ProductoDato p : productos) {
+                if (p.id == id) return p;
+            }
+            return null;
+        }
+
+        void guardarProductos() {
+            List<String> lineas = new ArrayList<>();
+            for (ProductoDato p : productos) {
+                lineas.add(p.id + "|" + p.nombre.replace("|", "/") + "|" + p.precioUnitario.setScale(2, RoundingMode.HALF_UP) + "|" + p.stock + "|" + p.disponible);
+            }
+            try {
+                Files.write(archivoProductos, lineas, StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+            }
+        }
+
+        int registrarVenta(BigDecimal total, List<String> detalles) {
+            int num = nextVentaId++;
+            String fecha = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            VentaRegistro vr = new VentaRegistro(num, fecha, total, new ArrayList<>(detalles));
+            ventas.add(vr);
+
+            String unidos = String.join(";;", detalles).replace("|", "/");
+            String linea = num + "|" + fecha + "|" + total.setScale(2, RoundingMode.HALF_UP) + "|" + unidos + System.lineSeparator();
+            try {
+                Files.writeString(archivoVentas, linea, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (IOException ignored) {
+            }
+            return num;
         }
     }
 

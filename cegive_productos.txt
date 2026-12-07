@@ -1,0 +1,4 @@
+1|Laptop HP|2500.00|5|true
+2|Mouse Inalámbrico|45.00|2|true
+3|iPhone 18 Pro Max de 1Tb|180.00|8|true
+4|chicle|2.00|67|true
